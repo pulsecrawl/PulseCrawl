@@ -45,17 +45,21 @@ def test_newer_failed_attempt_cannot_be_masked_by_older_success():
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "skipped", "neutral", None])
-def test_every_required_job_must_succeed(conclusion):
+@pytest.mark.parametrize("job_name", sorted(CI.REQUIRED_JOBS))
+def test_every_required_job_must_succeed(conclusion, job_name):
     jobs = [{"name": name, "status": "completed", "conclusion": "success"}
             for name in CI.REQUIRED_JOBS]
-    jobs[0]["conclusion"] = conclusion
+    next(job for job in jobs if job["name"] == job_name)["conclusion"] = conclusion
     with pytest.raises(ValueError):
         CI.require_successful_jobs(jobs)
 
 
-def test_missing_matrix_job_is_rejected():
+@pytest.mark.parametrize("missing_job", sorted(CI.REQUIRED_JOBS))
+def test_missing_required_job_is_rejected(missing_job):
+    jobs = [{"name": name, "status": "completed", "conclusion": "success"}
+            for name in CI.REQUIRED_JOBS if name != missing_job]
     with pytest.raises(ValueError):
-        CI.require_successful_jobs([])
+        CI.require_successful_jobs(jobs)
 
 
 def environment():

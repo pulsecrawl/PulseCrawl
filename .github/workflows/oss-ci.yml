@@ -61,6 +61,24 @@ jobs:
       - name: Static lint
         run: python -m ruff check --select E9,F63,F7,F82 .
 
+  pinned-workspace:
+    name: Pinned workspace dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-workspace.txt
+      - name: Install exact container dependencies and test tools
+        run: |
+          python -m pip install --upgrade pip setuptools
+          python -m pip install --constraint requirements-workspace.txt --editable ".[dev]"
+          python -m pip check
+      - name: Test the pinned workspace runtime
+        run: python -m pytest
+
   minimum-dependencies:
     name: Declared minimum dependencies
     runs-on: ubuntu-latest
@@ -177,6 +195,8 @@ jobs:
           "${RUNNER_TEMP}/smoke/bin/python" -m pip check
           smoke_site=$("${RUNNER_TEMP}/smoke/bin/python" -c 'import site; print(site.getsitepackages()[0])')
           python -m pip_audit --path "${smoke_site}" --progress-spinner off
+          python -m pip_audit --disable-pip --no-deps \
+            -r requirements-workspace.txt --progress-spinner off
           cyclonedx-py environment "${RUNNER_TEMP}/smoke/bin/python" \
             --output-format JSON --output-file "${RUNNER_TEMP}/sbom.json"
       - name: Check source boundary and tracked secrets
@@ -224,7 +244,7 @@ jobs:
   release-ready:
     name: Release validation complete
     if: always()
-    needs: [test, minimum-dependencies, hardened-container, distribution, public-boundary]
+    needs: [test, pinned-workspace, minimum-dependencies, hardened-container, distribution, public-boundary]
     runs-on: ubuntu-latest
     steps:
       - name: Require all mandatory validation jobs to succeed

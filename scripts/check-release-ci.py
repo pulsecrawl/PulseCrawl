@@ -14,6 +14,7 @@ REQUIRED_JOBS = {
     *(f"Python {version} on {system}" for version in ("3.11", "3.12", "3.13", "3.14", "3.15")
       for system in ("ubuntu-latest", "macos-15-intel", "windows-latest")),
     "Declared minimum dependencies",
+    "Pinned workspace dependencies",
     "Rootless hardened container acceptance",
     "distribution",
     "public-boundary",
