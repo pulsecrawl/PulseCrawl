@@ -51,6 +51,16 @@ The [standalone package examples](examples/README.md#standalone-package-examples
 can each be saved on their own and run against the PyPI package. The larger
 offline recipe demos are separate repository examples, not installed modules.
 
+## Research experiments and evidence
+
+The separate [PulseCrawl research repository](https://github.com/pulsecrawl/ResearchDatasetsPulseCrawl)
+contains controlled inputs, experiment definitions, runnable research code,
+reviewed evidence, and analysis. It installs the public package from PyPI
+rather than copying the crawler implementation. See its
+[installation guide](https://github.com/pulsecrawl/ResearchDatasetsPulseCrawl#install-and-verify)
+for the evaluated package version and extras; research and software releases
+are versioned independently.
+
 ## Local crawling and workspaces
 
 Crawl in memory, or use a portable workspace for durable SQLite state,
