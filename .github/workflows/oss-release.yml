@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build only, TestPyPI only, or TestPyPI then approved PyPI
+        description: Build only or publish the validated candidate to PyPI
         type: choice
-        options: [build, testpypi, pypi]
+        options: [build, pypi]
         default: build
         required: true
       release_tag:
@@ -44,15 +44,24 @@ jobs:
               if not re.fullmatch(r'v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', tag):
                   raise SystemExit('Uploads require an existing vX.Y.Z release tag')
           PY
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out current release controls
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-control
+          persist-credentials: false
+      - name: Check out immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          path: release-source
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Require reviewed release ancestry and consistent metadata
+        working-directory: release-source
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
@@ -68,8 +77,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TARGET: ${{ inputs.target }}
-        run: python scripts/check-release-ci.py --sha "$(git rev-parse HEAD)" --target "$RELEASE_TARGET"
+        run: >-
+          python release-control/scripts/check-release-ci.py
+          --sha "$(git -C release-source rev-parse HEAD)"
+          --target "$RELEASE_TARGET"
       - name: Export the public source boundary
+        working-directory: release-source
         run: python scripts/export-oss.py --output "${RUNNER_TEMP}/pulsecrawl-public"
       - name: Test the exported release
         working-directory: ${{ runner.temp }}/pulsecrawl-public
@@ -114,65 +127,15 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print(f'version={version}', file=output)
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oss-release-candidates
           path: ${{ runner.temp }}/pulsecrawl-public/dist/*
           if-no-files-found: error
           retention-days: 14
 
-  testpypi:
-    needs: build
-    if: inputs.target != 'build'
-    runs-on: ubuntu-latest
-    environment:
-      name: testpypi
-      url: https://test.pypi.org/project/pulsecrawl/
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: oss-release-candidates
-          path: dist
-      - name: Publish identical candidate archives to TestPyPI
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          attestations: true
-
-  verify-testpypi:
-    needs: [build, testpypi]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: oss-release-candidates
-          path: dist
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.13"
-      - name: Download exact TestPyPI wheel without resolving dependencies there
-        env:
-          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          python -m pip download --index-url https://test.pypi.org/simple/ \
-            --no-deps --no-cache-dir --only-binary=:all: \
-            --dest test-download "pulsecrawl==${PACKAGE_VERSION}"
-          cmp dist/*.whl test-download/*.whl
-      - name: Install verified wheel with dependencies from production PyPI only
-        shell: bash
-        run: |
-          wheels=(test-download/*.whl)
-          python -m pip install "${wheels[0]}[workspace]"
-          python -m pip check
-          mkdir smoke-source
-          tar -xzf dist/*.tar.gz -C smoke-source
-          env -u PYTHONPATH python -I smoke-source/*/scripts/smoke-distribution.py --workspace
-          pulsecrawl --help
-
   pypi:
-    needs: [build, verify-testpypi]
+    needs: build
     if: inputs.target == 'pypi'
     runs-on: ubuntu-latest
     environment:
@@ -181,11 +144,41 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: oss-release-candidates
           path: dist
-      - name: Publish TestPyPI-verified artifacts after environment approval
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+      - name: Publish validated artifacts to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           attestations: true
+
+  verify-pypi:
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oss-release-candidates
+          path: dist
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Download and compare the exact production wheel
+        env:
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python -m pip download --index-url https://pypi.org/simple/ \
+            --no-deps --no-cache-dir --only-binary=:all: \
+            --dest pypi-download "pulsecrawl==${PACKAGE_VERSION}"
+          cmp dist/*.whl pypi-download/*.whl
+      - name: Install and smoke-test the production wheel
+        shell: bash
+        run: |
+          wheels=(pypi-download/*.whl)
+          python -m pip install "${wheels[0]}[workspace]"
+          python -m pip check
+          mkdir smoke-source
+          tar -xzf dist/*.tar.gz -C smoke-source
+          env -u PYTHONPATH python -I smoke-source/*/scripts/smoke-distribution.py --workspace
+          pulsecrawl --help

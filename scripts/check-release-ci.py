@@ -12,7 +12,7 @@ REPOSITORY = "pulsecrawl/PulseCrawl"
 WORKFLOW = ".github/workflows/oss-ci.yml"
 REQUIRED_JOBS = {
     *(f"Python {version} on {system}" for version in ("3.11", "3.12", "3.13", "3.14")
-      for system in ("ubuntu-latest", "macos-latest", "windows-latest")),
+      for system in ("ubuntu-latest", "macos-15-intel", "windows-latest")),
     "Declared minimum dependencies",
     "Rootless hardened container acceptance",
     "distribution",
@@ -50,10 +50,10 @@ def require_protected_environment(environment):
         raise ValueError("publishing environment must allow protected branches only")
     approvals = [rule for rule in environment.get("protection_rules", [])
                  if rule.get("type") == "required_reviewers"]
-    if len(approvals) != 1 or not approvals[0].get("reviewers") or (
-        approvals[0].get("prevent_self_review") is not True
-    ):
-        raise ValueError("publishing environment requires reviewers and prevention of self-review")
+    if approvals:
+        raise ValueError(
+            "single-maintainer publishing environments must not require a second reviewer"
+        )
 
 
 def api(endpoint, *parameters, paginate=False):
@@ -68,7 +68,7 @@ def api(endpoint, *parameters, paginate=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
-    parser.add_argument("--target", choices=["testpypi", "pypi"], required=True)
+    parser.add_argument("--target", choices=["pypi"], required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.sha):
         parser.error("a full commit SHA is required")
@@ -79,8 +79,9 @@ def main():
         branch = api(f"repos/{REPOSITORY}/branches/main")
         if branch.get("protected") is not True:
             raise ValueError("main must be protected before publishing")
-        for name in (["testpypi", "pypi"] if args.target == "pypi" else ["testpypi"]):
-            require_protected_environment(api(f"repos/{REPOSITORY}/environments/{name}"))
+        require_protected_environment(
+            api(f"repos/{REPOSITORY}/environments/pypi")
+        )
         response = api(f"repos/{REPOSITORY}/actions/workflows/oss-ci.yml/runs",
                        f"head_sha={args.sha}", "branch=main", "event=push", "per_page=100")
         run = require_successful_run(response["workflow_runs"], args.sha)

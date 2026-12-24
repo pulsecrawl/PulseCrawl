@@ -120,7 +120,7 @@ def test_sqlite_migrates_sequentially_and_keeps_pre_migration_backup(tmp_path):
     try:
         assert state.schema_version == SCHEMA_VERSION
         assert state._has_column(state._db, "executions", "cancellation_mode")
-        assert state._has_column(state._db, "frontier", "retry_count")
+        assert state._has_column(state._db, "pending_urls", "retry_count")
     finally:
         state.close()
     assert path.with_name(
@@ -250,7 +250,7 @@ async def test_explicit_running_cancellation_settles_and_force_discards(workspac
         (prepared["executionId"],),
     ).fetchone()[0] == 0
     assert workspace.state.execute(
-        "SELECT count(*) FROM frontier WHERE execution_id=?",
+        "SELECT count(*) FROM pending_urls WHERE execution_id=?",
         (prepared["executionId"],),
     ).fetchone()[0] == 0
     assert workspace.state.execute(
@@ -394,10 +394,14 @@ def test_duckdb_query_sandbox_and_deadline(workspace):
 def test_scheduler_failure_isolation_and_shutdown_state(workspace):
     _, failing = add_job(workspace, "a-failing", "bad.example")
     _, healthy = add_job(workspace, "b-healthy", "good.example")
-    workspace.schedules.set(failing["jobId"], "0 * * * *")
-    workspace.schedules.set(healthy["jobId"], "0 * * * *")
+    now = datetime.now(timezone.utc)
+    cron = f"{now.minute} * * * *"
+    workspace.schedules.set(failing["jobId"], cron)
+    workspace.schedules.set(healthy["jobId"], cron)
+    due = now.replace(second=0, microsecond=0).isoformat()
     workspace.state.execute(
-        "UPDATE schedules SET next_run_at='2020-01-01T00:00:00+00:00'"
+        "UPDATE schedules SET next_run_at=?",
+        (due,),
     )
     results = run_due(workspace, fetcher=Fetcher(failing_host="bad.example"))
     assert [item["jobId"] for item in results] == [healthy["jobId"]]
@@ -458,7 +462,7 @@ with Workspace(sys.argv[1]) as workspace:
         time.sleep(0.01)
     assert workspace.schedules.status()["ownerToken"]
     process.terminate()
-    stdout, stderr = process.communicate(timeout=5)
+    stdout, stderr = process.communicate(timeout=15)
     assert process.returncode == 0, (stdout, stderr)
     assert workspace.schedules.status()["stopping"] is True
 

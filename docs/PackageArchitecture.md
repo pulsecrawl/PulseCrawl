@@ -1,8 +1,8 @@
 # Package architecture
 
 PulseCrawl ships one Python distribution and import namespace, `pulsecrawl`.
-Local crawling, portable workspaces, the CLI, and the hosted API client are
-different entry points, not separate copies of the engine. Python's inner
+Local crawling, portable workspaces, and the CLI are different entry points,
+not separate copies of the engine. This guide maps the local execution path. Python's inner
 `src/` directory is a packaging convention, not another service.
 
 ## Layers and dependency rules
@@ -17,16 +17,14 @@ pulsecrawl/
     executions/                Lifecycle and lifetime-budget policies
     datasets/                  Dataset URL identity
     scheduling/                Deterministic scheduled execution identity
-    synchronization/           Workspace comparison and profile values
     workspace/                 Definition normalization
   application/                 Use cases and their required interfaces
-    ports/                     Crawling, workspace and cloud Protocols
+    ports/                     Crawling and workspace Protocols
     crawling/                  Admission, dispatch, pages, records and robots
     templates/                 Resolution, validation and authoring
     datasets/                  Definitions and publication ordering
     executions/                Run, resume, cancellation and settlement
     scheduling/                Due dispatch and abandoned-run recovery
-    synchronization/           Profile and remote workspace operations
     workspace/                 Catalogs, jobs, validation and maintenance
   adapters/
     inbound/                   Python facade, CLI and scheduler process
@@ -40,7 +38,7 @@ Dependencies point inward: adapters depend on application ports and domain
 models; application depends only on domain and its own ports; domain depends
 only on the standard library. Only bootstrap selects and assembles concrete
 implementations. Domain and application must import without SQLite, HTTP,
-HTML parsers, DuckDB, PyArrow, croniter, keyring, or cloud dependencies.
+HTML parsers, DuckDB, PyArrow, croniter, or optional infrastructure dependencies.
 
 The top-level public API is lazy-loaded. Existing `pulsecrawl.core.*` and
 top-level module imports are compatibility bridges. They should not receive
@@ -50,7 +48,7 @@ being simple module aliases.
 
 Architecture tests enforce these dependency rules and forbid direct SQL and
 file operations in application code. Adapter contract tests exercise the
-same frontier, admission, pacing and robots semantics against memory and
+same Pending URLs, admission, pacing and robots semantics against memory and
 SQLite implementations. Service tests use fake ports without infrastructure.
 
 ## Where crawling and scraping run
@@ -60,7 +58,7 @@ It runs the queue and coordinates focused components:
 
 | Component | Responsibility |
 | --- | --- |
-| `FrontierAdmissions` | Scope, unique admission budget, seeds and URL publication |
+| `PendingUrlAdmissions` | Scope, unique admission budget, seeds and URL publication |
 | `CrawlDispatch` | Readiness, rate reservations and deferral without consuming another URL slot |
 | `CrawlPageProcessor` | One page's fetch, redirects, retries, snapshots, extraction and discovered links |
 | `RobotsService` | Robots policy through injected fetching, caching and time ports |
@@ -74,9 +72,30 @@ metadata engines. `html/links.py` handles discovered links. These implement
 the parser and extractor ports; the crawl application does not import them.
 
 `bootstrap/crawling.py` supplies standard HTML strategies and a durable local
-runtime. `bootstrap/ephemeral.py` supplies the memory-backed runtime. Hosted
-workers can supply distributed frontier, ledger, gate and sink adapters to
-the same engine without depending on the local workspace implementation.
+runtime. `bootstrap/ephemeral.py` supplies the memory-backed runtime. Both
+use the same inward-facing ports for Pending URLs, ledgers, pacing, and output.
+
+## Pending URLs
+
+The **Pending URLs** queue contains admitted URLs awaiting processing, including
+URLs deferred by rate limits, scheduled for retry, or temporarily leased to a
+worker. It is distinct from visited-URL history and from a job's seed list.
+
+Low-level integrations use `PendingUrl` from `domain/crawling/model.py`,
+the `PendingUrls` protocol from `application/ports/crawling.py`, and the
+`EnginePorts.pending_urls` dependency. Concrete implementations are
+`MemoryPendingUrls` and `SQLitePendingUrls`; admission is coordinated by
+`PendingUrlAdmissions`. The compatibility import modules expose these same
+new names, without retaining old-name aliases. Top-level `crawl` and
+`Workspace` usage is unchanged.
+
+SQLite schema 5 introduced this queue as `pending_urls`; schema 6 adds schedule
+execution windows and missed-occurrence evidence. Opening an older workspace
+creates a pre-migration backup and upgrades the table transactionally, retaining
+URL data, FIFO sequence IDs, readiness times, retry counts, and leases. Stop all
+processes using an older package before upgrading a workspace. Downgrading
+requires restoring the pre-migration backup rather than opening schema 6 with
+an older package.
 
 ## Lifecycle, time and durability contracts
 
@@ -91,9 +110,9 @@ the same engine without depending on the local workspace implementation.
   twice.
 - Unique admission is not the same as successful completion. Retries and
   deferrals keep the admitted URL's slot. Runtime startup reconciles URLs
-  admitted before a crash but not yet published to the frontier.
+  admitted before a crash but not yet added to the Pending URLs queue.
 - Readiness deadlines must use the same clock coordinate as their gate and
-  frontier. Local durable adapters use epoch seconds so deadlines survive
+  Pending URLs queue. Local durable adapters use epoch seconds so deadlines survive
   process restarts; memory adapters use their clock's readiness coordinate.
   Elapsed timing must use a monotonic timer. Legacy clocks remain supported
   through the explicit readiness helper.
@@ -114,7 +133,7 @@ the same engine without depending on the local workspace implementation.
   setup failures. Caller-supplied fetchers remain caller-owned. Filesystem,
   DuckDB, credential and network security boundaries stay in their adapters.
 
-## Workspace, authoring and hosted boundaries
+## Workspace and authoring boundaries
 
 The `Workspace` facade is a small inbound API. Catalog, job, dataset,
 authoring, schedule and execution services own their use cases; bootstrap
@@ -127,17 +146,11 @@ have a second implementation of extraction precedence.
 
 Schedules separate due-claim persistence, cron calculation and process
 signals. The synchronous workspace scheduler invokes synchronous inbound
-job/execution facades; async callers use application services directly.
-
-`WorkspaceSyncPlanner` is pure comparison. `WorkspaceSyncService` uses a
-hosted gateway; HTTP resources implement that gateway. `ProfileService`
-separates non-secret metadata from credentials. Signed artifact downloads
-use a separate client and never inherit the hosted API key.
-
-Hosted-only authentication, organizations, billing, web UI, cloud dispatch
-and distributed persistence remain outside the public package. Keeping one
-distribution does not require putting those systems into it. Local and
-hosted lifecycles can differ while sharing crawl policies and ports.
+job/execution facades; async callers use application services directly. Cron
+boundaries are fixed, executions for one job do not overlap, and elapsed
+occurrences are skipped instead of replayed in a burst. Time-bounded executions
+publish completed rows and distinguish `time_limit_reached` from URL-limit and
+Pending-URL exhaustion.
 
 ## Extending and validating
 
@@ -152,8 +165,7 @@ an internal boundary.
 From the package root, run `python -m pytest` for regression, boundary,
 service and adapter-contract tests. The existing coverage gate remains 90%.
 `tools/soak_workspace.py` exercises completeness, compaction and backup/restore
-at larger volumes. The private repository additionally tests its hosted
-worker against this same package; hosted services are not exported.
+at larger volumes.
 
 Public imports, CLI commands, workspace layout, SQLite schema and manifest
 formats remain compatible with the pre-refactor implementation. New code

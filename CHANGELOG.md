@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.4.0
+
+- Separate crawling from record publication. Template `requiredFields` act as
+  positive content checks: a fetched page can still contribute discovered
+  links without producing a dataset row when the target fields are absent or
+  fail type conversion.
+- Add optional template `pageRole` values: `record` (the default),
+  `navigation`, and `ignore`. Navigation and ignored pages never publish rows;
+  their links remain available to the normal crawl discovery process.
+- Report per-host record, navigation, ignored, and unmatched page counts with
+  bounded samples of explicitly suppressed pages. Existing templates without
+  the new settings retain their previous behavior.
+
+## 0.3.0
+
+- Add successful time-bounded workspace executions. `jobs.create`, `jobs.run`,
+  and `jobs.prepare` accept `max_duration_seconds`; completed executions
+  publish durable partial output and report `time_limit_reached`, the number of
+  Pending URLs at close, and their effective deadline.
+- Keep recurring schedules anchored to their cron boundaries. Schedules never
+  overlap executions for the same job, skip expired occurrences instead of
+  launching catch-up bursts, and retain missed-occurrence counters.
+- Allow recurring schedules with a minimum five-minute cadence. The scheduler
+  automatically reserves 10% of short intervals, bounded between 30 seconds
+  and two minutes, for publication and cleanup; callers can configure a
+  smaller execution window explicitly.
+- Upgrade SQLite state to schema 6 for schedule execution windows and
+  missed-occurrence evidence. Existing workspaces receive the standard
+  pre-migration backup before the transactional upgrade.
+
+## 0.2.0
+
+- Retry transient Windows atomic snapshot replacement conflicts within a
+  bounded window; persistent write failures still surface without deleting
+  the previous snapshot.
+- Standardize crawl queue terminology as **Pending URLs**, including the
+  `PendingUrl` model, `PendingUrls` port, `MemoryPendingUrls` and
+  `SQLitePendingUrls` adapters, `PendingUrlAdmissions`, and the
+  `EnginePorts.pending_urls` dependency. Low-level integrations must update
+  their imports and dependency keyword; top-level `crawl` and `Workspace`
+  calls are unchanged. No old-name Python aliases are retained.
+- Upgrade SQLite state to schema 5, preserving queued URLs, retry counters,
+  readiness times, leases, and FIFO sequence IDs. Existing workspaces receive
+  a pre-migration backup automatically; older package versions cannot reopen
+  schema-5 workspaces, so keep that backup if a downgrade is required.
+
 ## Publishing preparation
 
 - Serialize shared SQLite cursor reads as well as statement execution.
@@ -33,9 +79,20 @@
   production approval. Account, publisher, and environment setup remain launch tasks.
 
 All notable changes to the public PulseCrawl package will be recorded here.
-PulseCrawl has not yet published a tagged software release.
+The initial public alpha release is 0.1.0.
 
-## Unreleased
+## 0.1.1
+
+### Documentation and examples
+
+- Make the PyPI repository link explicitly GitHub and lead installation with
+  the published package rather than a source checkout.
+- Focus the public guides and examples on local open-source use.
+- Add standalone consumers of the published package and retain the eight local
+  recipe categories, offline extraction, and controlled price-history demos.
+- Correct repository-root example commands and contributor test instructions.
+
+## 0.1.0
 
 ### Added
 
@@ -43,23 +100,20 @@ PulseCrawl has not yet published a tagged software release.
   provisioners, runnable per-category entry points, and offline workflow tests.
 - Recipe validation using saved HTML or explicitly opted-in governed sampling;
   no samples checked is inconclusive rather than a successful validation.
-- `pulsecrawl.core`, a cloud-independent crawl engine with bounded frontiers,
+- `pulsecrawl.core`, a portable crawl engine with bounded pending URL queues,
   robots handling, request pacing, redirect reauthorization, response-size
   limits, typed extraction, and explicit private-network opt-in.
 - Top-level `pulsecrawl` APIs for synchronous local crawling and portable workspaces with SQLite
   state, Parquet datasets, embedded DuckDB queries, schedules, compaction,
-  template authoring, and an optional explicitly configured hosted client.
-- Native and Docker-based local operation without a required cloud account,
-  control plane, Redis deployment, or external database server.
+  and template authoring.
+- Native and Docker-based local operation without a required account,
+  Redis deployment, or external database server.
 - An allowlisted public-source exporter, cross-platform Python CI, package
   build validation, dependency auditing, SBOM generation, secret scanning,
   and release automation.
 - GNU Affero General Public License v3.0 licensing, governance, DCO contribution terms, security
   reporting, community standards, support boundaries, and responsible-use
   guidance.
-- Optional OS-keyring cloud profiles and explicit workspace plan/push/run/pull
-  commands; no local command contacts cloud implicitly and signed artifact
-  downloads never receive the hosted API key.
 - A single `pulsecrawl` distribution containing both the engine and SDK,
   replacing the pre-release split-package layout.
 - Hexagonal internal layers (`domain`, `application`, `adapters`, `bootstrap`),
@@ -79,7 +133,5 @@ PulseCrawl has not yet published a tagged software release.
   addresses resolved directly or through DNS.
 - Redirect destinations are returned to the crawl engine for scope, robots,
   and origin-rate authorization before the next request.
-- Hosted SDK clients have no built-in service endpoint and require an explicit
-  `base_url` or `PULSECRAWL_BASE_URL`.
 - PulseCrawl is alpha software. Public compatibility begins with the first
   tagged release; no earlier commit is a supported release.

@@ -11,6 +11,7 @@ FieldType = Literal["string", "number", "boolean", "datetime", "url"]
 EngineName = Literal["css", "jsonld", "meta"]
 TemplateOrigin = Literal["org", "system"]
 MatchTier = Literal["scoped", "stack_fallback", "system_fallback"]
+PageRole = Literal["record", "navigation", "ignore"]
 
 DEFAULT_USER_AGENT = "PulseCrawlBot/0.1 (+https://github.com/pulsecrawl/PulseCrawl)"
 
@@ -91,6 +92,13 @@ class TemplateSpec:
     mappings: Mapping[str, tuple[str, ...]]
     scope: TemplateScope | None = None
     origin: TemplateOrigin = "org"
+    # Record templates publish rows. Navigation and ignore templates may
+    # classify a page, but the crawler still follows its links without
+    # publishing an output row for that page.
+    page_role: PageRole = "record"
+    # A template is a match only when every required field is present in the
+    # row it extracted. Empty preserves the pre-0.4 behavior.
+    required_fields: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -103,6 +111,8 @@ class TemplateSpec:
             raise ValueError("unsupported template engine")
         if self.origin not in ("org", "system"):
             raise ValueError("unsupported template origin")
+        if self.page_role not in ("record", "navigation", "ignore"):
+            raise ValueError("unsupported template page role")
         if not self.mappings or len(self.mappings) > 1_000:
             raise ValueError("a template needs between 1 and 1000 mappings")
         for field_id, expressions in self.mappings.items():
@@ -119,6 +129,12 @@ class TemplateSpec:
                 for expression in expressions
             ):
                 raise ValueError("mapping expressions must contain 1-4096 characters")
+        if len(self.required_fields) > 1_000:
+            raise ValueError("a template supports at most 1000 required fields")
+        if len(set(self.required_fields)) != len(self.required_fields):
+            raise ValueError("required template fields must be unique")
+        if any(field_id not in self.mappings for field_id in self.required_fields):
+            raise ValueError("required template fields must exist in mappings")
 
     @staticmethod
     def normalize_mappings(raw: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
@@ -211,6 +227,9 @@ class ExecutionIntent:
     scope: Scope = Scope()
     politeness: Politeness = Politeness()
     store_raw_pages: bool = True
+    # A successful execution may end before its URL budget when this active
+    # runtime elapses. None preserves the historical URL/Pending-URL-only limit.
+    max_duration_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if not self.templates:
@@ -230,6 +249,13 @@ class ExecutionIntent:
             for value in identifiers
         ):
             raise ValueError("execution identifiers must contain 1-256 characters")
+        if self.max_duration_seconds is not None and (
+            isinstance(self.max_duration_seconds, bool)
+            or not isinstance(self.max_duration_seconds, (int, float))
+            or not math.isfinite(self.max_duration_seconds)
+            or self.max_duration_seconds <= 0
+        ):
+            raise ValueError("max_duration_seconds must be finite and positive")
 
     @property
     def template(self) -> TemplateSpec:
@@ -290,7 +316,9 @@ class Record:
 
 
 @dataclass(frozen=True)
-class FrontierUrl:
+class PendingUrl:
+    """One admitted URL awaiting processing, including deferred or leased work."""
+
     url: str
     depth: int
     not_before: float = (
@@ -340,12 +368,15 @@ class CrawlStats:
 @dataclass(frozen=True)
 class Completed:
     stats: CrawlStats
+    stop_reason: Literal[
+        "pending_urls_exhausted", "url_limit_reached", "time_limit_reached"
+    ] = "pending_urls_exhausted"
     kind: Literal["completed"] = "completed"
 
 
 @dataclass(frozen=True)
 class Parked:
-    """The frontier has pending work, but nothing is allowed before `resume_after_s`.
+    """Pending URLs exist, but nothing is allowed before `resume_after_s`.
 
     Hosted mode re-enqueues the execution message with this visibility delay
     and exits (scale-to-zero during politeness waits); local mode just sleeps.
