@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Support Python 3.15 and use a digest-pinned Python 3.15.3 image for the local
+  Docker scheduler, with full platform and pinned-dependency validation.
+- Close SQLite connections when workspace initialization fails, including
+  attempts to open a corrupt database.
+
 ## 0.4.0
 
 - Separate crawling from record publication. Template `requiredFields` act as
