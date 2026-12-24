@@ -76,28 +76,28 @@ class SQLiteState:
             check_same_thread=False,
             timeout=30,
         )
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=FULL")
-        self._db.execute("PRAGMA foreign_keys=ON")
-        self._db.execute("PRAGMA busy_timeout=30000")
-        if self._database_existed:
-            meta_exists = self._db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_meta'"
-            ).fetchone()
-            if meta_exists is not None:
-                row = self._db.execute(
-                    "SELECT value FROM workspace_meta WHERE key='schema_version'"
-                ).fetchone()
-                if row is not None and int(row[0]) < SCHEMA_VERSION:
-                    current = int(row[0])
-                    backup = self.path.with_name(
-                        f"{self.path.name}.pre-migration-v{current}"
-                        f"-to-v{SCHEMA_VERSION}.backup"
-                    )
-                    if not backup.exists():
-                        self.backup_to(backup)
         try:
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=FULL")
+            self._db.execute("PRAGMA foreign_keys=ON")
+            self._db.execute("PRAGMA busy_timeout=30000")
+            if self._database_existed:
+                meta_exists = self._db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_meta'"
+                ).fetchone()
+                if meta_exists is not None:
+                    row = self._db.execute(
+                        "SELECT value FROM workspace_meta WHERE key='schema_version'"
+                    ).fetchone()
+                    if row is not None and int(row[0]) < SCHEMA_VERSION:
+                        current = int(row[0])
+                        backup = self.path.with_name(
+                            f"{self.path.name}.pre-migration-v{current}"
+                            f"-to-v{SCHEMA_VERSION}.backup"
+                        )
+                        if not backup.exists():
+                            self.backup_to(backup)
             self._migrate()
         except BaseException:
             self._db.close()

@@ -358,13 +358,29 @@ def test_historic_snapshot_cannot_claim_another_dataset(workspace):
         workspace.datasets.files(dataset["datasetId"], version=1)
 
 
-def test_workspace_fails_closed_when_sqlite_file_is_not_a_database(tmp_path):
+def test_workspace_fails_closed_when_sqlite_file_is_not_a_database(tmp_path, monkeypatch):
     root = tmp_path / "sqlite-corrupt"
     created = Workspace.init(root)
     created.close()
     (root / "state" / "pulsecrawl.sqlite").write_bytes(b"not a sqlite database")
-    with pytest.raises(sqlite3.DatabaseError):
-        Workspace(root)
+    connect = sqlite3.connect
+    connections = []
+
+    def tracked_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", tracked_connect)
+    try:
+        with pytest.raises(sqlite3.DatabaseError):
+            Workspace(root)
+        assert len(connections) == 1
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            connections[0].execute("SELECT 1")
+    finally:
+        for connection in connections:
+            connection.close()
 
 
 @pytest.mark.parametrize(
