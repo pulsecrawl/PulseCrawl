@@ -22,4 +22,5 @@ pytz==2026.6
 selectolax==1.0.2
 six==1.17.0
 typing_extensions==4.16.0
+tzdata==2026.6
 yarl==1.25.1
